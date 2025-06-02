@@ -23,7 +23,7 @@ contract Bundler is IBundler {
     /**
      * @inheritdoc IBundler
      */
-    string public constant VERSION = "2023.11.15";
+    string public constant VERSION = "2025.06.13";
 
     /*//////////////////////////////////////////////////////////////
                                 IMMUTABLES
@@ -74,18 +74,24 @@ contract Bundler is IBundler {
         (uint256 fid, uint256 overpayment) = idGateway.registerFor{value: msg.value}(
             registerParams.to, registerParams.recovery, registerParams.deadline, registerParams.sig, extraStorage
         );
+        _addKeys(registerParams.to, signerParams);
+        if (overpayment > 0) msg.sender.sendNative(overpayment);
+        return fid;
+    }
 
+    /**
+     * @inheritdoc IBundler
+     */
+    function addKeys(address fidOwner, SignerParams[] calldata signerParams) external {
+        _addKeys(fidOwner, signerParams);
+    }
+
+    function _addKeys(address fidOwner, SignerParams[] calldata signerParams) internal {
         uint256 signersLen = signerParams.length;
         for (uint256 i; i < signersLen;) {
             SignerParams calldata signer = signerParams[i];
             keyGateway.addFor(
-                registerParams.to,
-                signer.keyType,
-                signer.key,
-                signer.metadataType,
-                signer.metadata,
-                signer.deadline,
-                signer.sig
+                fidOwner, signer.keyType, signer.key, signer.metadataType, signer.metadata, signer.deadline, signer.sig
             );
 
             // Safety: i can be incremented unchecked since it is bound by signerParams.length.
@@ -93,8 +99,6 @@ contract Bundler is IBundler {
                 ++i;
             }
         }
-        if (overpayment > 0) msg.sender.sendNative(overpayment);
-        return fid;
     }
 
     receive() external payable {

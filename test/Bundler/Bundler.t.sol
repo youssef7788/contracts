@@ -8,6 +8,7 @@ import {IdRegistry} from "../../src/IdRegistry.sol";
 import {KeyRegistry} from "../../src/KeyRegistry.sol";
 import {StorageRegistry} from "../../src/StorageRegistry.sol";
 import {BundlerTestSuite} from "./BundlerTestSuite.sol";
+import {IKeyRegistry} from "../../src/interfaces/IKeyRegistry.sol";
 
 /* solhint-disable state-visibility */
 
@@ -28,7 +29,7 @@ contract BundlerTest is BundlerTestSuite {
     }
 
     function testVersion() public {
-        assertEq(bundler.VERSION(), "2023.11.15");
+        assertEq(bundler.VERSION(), "2025.06.13");
     }
 
     /*//////////////////////////////////////////////////////////////
@@ -226,6 +227,51 @@ contract BundlerTest is BundlerTestSuite {
         assertEq(address(storageRegistry).balance, price);
         assertEq(address(bundler).balance, 0 ether);
         assertEq(address(caller).balance, delta);
+    }
+
+    function testFuzzAddKeys(
+        address caller,
+        uint256 accountPk,
+        address recovery,
+        uint256 storageUnits,
+        uint8 _numSigners,
+        uint40 _deadline
+    ) public {
+        _assumeClean(caller);
+        uint256 numSigners = bound(_numSigners, 0, 10);
+        accountPk = _boundPk(accountPk);
+        vm.assume(caller != address(bundler)); // the bundle registry cannot call itself
+        assumePayable(caller); // caller must be able to receive funds
+
+        storageUnits = bound(storageUnits, 1, storageRegistry.maxUnits() - storageRegistry.rentedUnits() - 1);
+
+        // Register with no signers
+        uint256 price = bundler.price(storageUnits);
+        address account = vm.addr(accountPk);
+        uint256 deadline = _boundDeadline(_deadline);
+        bytes memory registerSig = _signRegister(accountPk, account, recovery, deadline);
+        IBundler.SignerParams[] memory emptySigners = new IBundler.SignerParams[](0);
+
+        vm.deal(caller, price);
+        vm.prank(caller);
+        uint256 fid = bundler.register{value: price}(
+            IBundler.RegistrationParams({to: account, recovery: recovery, deadline: deadline, sig: registerSig}),
+            emptySigners,
+            storageUnits
+        );
+
+        _assertSuccessfulRegistration(account, recovery);
+
+        assertEq(keyRegistry.totalKeys(fid, IKeyRegistry.KeyState.ADDED), 0);
+
+        IBundler.SignerParams[] memory signers = _generateSigners(accountPk, account, deadline, numSigners);
+        bundler.addKeys(account, signers);
+
+        assertEq(keyRegistry.totalKeys(fid, IKeyRegistry.KeyState.ADDED), numSigners);
+        for (uint256 i; i < numSigners; i++) {
+            assertEq(uint8(keyRegistry.keyDataOf(1, signers[i].key).state), uint8(IKeyRegistry.KeyState.ADDED));
+            assertEq(keyRegistry.keyDataOf(1, signers[i].key).keyType, signers[i].keyType);
+        }
     }
 
     /*//////////////////////////////////////////////////////////////
